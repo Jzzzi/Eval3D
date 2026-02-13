@@ -417,4 +417,5 @@ class DA3Adapter(BaseAdapter):
             rays=rays,
             pose=None,
             intrinsics=intrinsics,
+            input_rgb=image_tensor,
         )

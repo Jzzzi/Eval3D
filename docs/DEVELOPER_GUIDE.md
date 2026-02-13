@@ -199,11 +199,21 @@ save_dir: "./outputs/default_results/"
 - 抽取 `root_dir`、`preprocess`
 - 自动将其余字段作为 `extra_kwargs` 传入数据集构造函数
 
-### 6.3 默认 VitraDataset（占位）
+### 6.3 默认 VitraDataset（已实现）
 
 文件：`src/data/vitra_dataset.py`
 
-`VitraDataset` 当前是空子类（`pass`），用于占位统一默认数据源，不包含具体索引与加载逻辑。
+`VitraDataset` 当前已实现为 PKL 帧数据集，核心行为：
+- 扫描 `root_dir` 下全部 `pkl`（支持递归）
+- 从 `clips -> clip_frames -> frame['image']` 提取 RGB 帧
+- 以“每一帧”为一个样本构建全局索引
+- 索引阶段支持 `tqdm` 进度可视化（可用 `show_progress` 开关）
+- 返回统一契约：
+  - `image_tensor: torch.Tensor[C,H,W]`
+  - `meta_info: {name, shape, pkl_path, clip_index, frame_index, ...}`
+- 支持基础预处理：`resize`、`normalize`
+
+说明：`ImageDataset` 仍是抽象占位基类，`vitra` 数据源应优先使用 `VitraDataset`。
 
 ### 6.4 采样策略
 
@@ -325,6 +335,7 @@ save_dir: "./outputs/default_results/"
 - `rays: Optional[Tensor]`
 - `pose: Optional[Tensor]`
 - `intrinsics: Optional[Tensor]`
+- `input_rgb: Optional[Tensor]`
 
 `to_cpu()` 会把全部 tensor 字段搬到 CPU，供写盘使用。
 
@@ -346,22 +357,19 @@ save_dir: "./outputs/default_results/"
 
 文件：`src/io/writer.py`
 
-按 `output_targets` 控制导出，目录结构如下：
+按 `output_targets` 控制导出；每个 sample 会创建独立目录，输入与输出保存在同一目录下：
 
 ```text
 save_dir/
-├── depth_map/
-│   ├── xxx.npy
-│   └── xxx.png
-├── point_cloud_ply/
-│   └── xxx.ply
-├── camera_pose/
-│   └── xxx.txt
-├── ray_map/
-│   ├── xxx.npy
-│   └── xxx.exr (可选)
-└── intrinsics/
-    └── xxx.txt
+└── sample_xxx/
+    ├── input_rgb.png
+    ├── depth_map.npy
+    ├── depth_map.png
+    ├── point_cloud.ply
+    ├── camera_pose.txt
+    ├── ray_map.npy
+    ├── ray_map.exr (可选)
+    └── intrinsics.txt
 ```
 
 保存逻辑：
@@ -370,6 +378,7 @@ save_dir/
   - 可视化：16bit `.png`（按 1%-99% 分位归一化）
 - `point_cloud_ply`
   - 支持 `[H,W,3]` 或 `[N,3]`
+  - 使用输入 RGB 对齐写入有色点云（PLY 中包含 `red/green/blue`）
   - 自动过滤 NaN/Inf
   - 导出 ASCII PLY
 - `camera_pose` / `intrinsics`
@@ -388,16 +397,15 @@ save_dir/
 - 输出写盘
 - 采样策略
 
-### 11.2 尚待实现（有意留空）
+### 11.2 尚待实现（局部）
 
 - `src/data/dataset.py`
   - `ImageDataset.__len__`
   - `ImageDataset.__getitem__`
-- `src/data/vitra_dataset.py`
-  - 目前为空子类（占位）
 
 这意味着：
-- 只要未实现具体 dataset，运行会在 `build_dataloader()` 阶段抛出明确错误，提示完善数据集逻辑。
+- 若配置 `dataset.name: "image"`，运行会在 `build_dataloader()` 阶段抛出明确错误。
+- 若配置 `dataset.name: "vitra"`，可直接使用已实现的 PKL 帧加载逻辑。
 
 ## 12. 如何运行
 
@@ -504,9 +512,11 @@ python3 main.py --config configs/eval_da3.yaml
 
 ### 15.1 报错：Dataset length is not implemented
 
-原因：`ImageDataset`/`VitraDataset` 仍是占位实现。
+原因：使用了 `dataset.name: "image"`，而 `ImageDataset` 仍是占位实现。
 
-处理：实现 `src/data/dataset.py` 的 `__len__` / `__getitem__`，或替换为你自己的 dataset 并在 factory 注册。
+处理：
+- 优先改用 `dataset.name: "vitra"`（已支持 PKL 帧加载）；或
+- 实现 `src/data/dataset.py` 的 `__len__` / `__getitem__`。
 
 ### 15.2 报错：Unsupported targets for model
 
@@ -547,10 +557,10 @@ python3 main.py --config configs/eval_da3.yaml
 
 建议按优先级推进：
 
-1. 完成 `VitraDataset` 实现
-- 文件扫描
-- 图像解码与预处理
-- sample 元信息标准化
+1. 完成 `ImageDataset` 通用实现
+- 目录扫描（jpg/png/webp 等）
+- 统一预处理与元信息契约
+- 与 `VitraDataset` 对齐行为
 
 2. 增加基础测试
 - `sampler` 单元测试
@@ -596,4 +606,4 @@ python3 main.py --config configs/eval_da3.yaml
 
 ---
 
-如果你计划下一步直接实现 `VitraDataset`，建议先确定数据目录规范（文件组织、标注格式、是否多视角分组），再一次性定义 `meta_info` 标准字段，避免后续 adapter/writer 再返工。
+如果你计划下一步扩展新的数据源，建议先固定数据目录规范（文件组织、标注格式、是否多视角分组），并沿用当前 `meta_info` 标准字段，避免后续 adapter/writer 再返工。

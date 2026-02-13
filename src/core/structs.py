@@ -21,6 +21,7 @@ class ModelOutputContainer:
         rays: Ray direction tensor shaped ``[H, W, 3]``.
         pose: Camera extrinsic matrix shaped ``[4, 4]``.
         intrinsics: Camera intrinsic matrix shaped ``[3, 3]``.
+        input_rgb: Input RGB tensor for visualization/export.
     """
 
     image_name: str
@@ -31,6 +32,7 @@ class ModelOutputContainer:
     rays: Optional[torch.Tensor] = None
     pose: Optional[torch.Tensor] = None
     intrinsics: Optional[torch.Tensor] = None
+    input_rgb: Optional[torch.Tensor] = None
 
     def to_cpu(self) -> "ModelOutputContainer":
         """Move all tensor attributes to CPU in-place and return self."""
@@ -41,6 +43,7 @@ class ModelOutputContainer:
             "rays",
             "pose",
             "intrinsics",
+            "input_rgb",
         ):
             value = getattr(self, attr_name)
             if value is not None:

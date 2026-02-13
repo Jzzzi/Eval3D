@@ -242,4 +242,5 @@ class VGGTAdapter(BaseAdapter):
             rays=None,
             pose=pose,
             intrinsics=intrinsic,
+            input_rgb=image_tensor,
         )

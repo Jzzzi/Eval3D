@@ -9,6 +9,8 @@ from src.models.base import BaseAdapter
 from src.models.da3_adapter import DA3Adapter
 from src.models.pi3_adapter import Pi3Adapter
 from src.models.vggt_adapter import VGGTAdapter
+import logging
+LOGGER = logging.getLogger(__name__)
 
 
 class ModelFactory:
@@ -42,4 +44,5 @@ class ModelFactory:
             raise ValueError(f"Unsupported model name: {model_name}")
 
         adapter_cls = cls._REGISTRY[model_name]
+        LOGGER.info(f"Creating model adapter: {model_name} with weights: {weights} on device: {device}")
         return adapter_cls(weights_path=weights, device=device)

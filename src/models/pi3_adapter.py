@@ -148,17 +148,15 @@ class Pi3Adapter(BaseAdapter):
         from pi3.models.pi3 import Pi3
         from pi3.models.pi3x import Pi3X
 
-        for model_cls in (Pi3X, Pi3):
-            model = model_cls().to(runtime_device).eval()
+        for model_cls in (Pi3, Pi3X):
+            model = model_cls()
             try:
                 model.load_state_dict(state_dict, strict=True)
+                model = model.to(runtime_device).eval()
                 return model
             except RuntimeError:
                 continue
-
-        model = Pi3X().to(runtime_device).eval()
-        model.load_state_dict(state_dict, strict=False)
-        return model
+        raise ValueError("State dict does not match Pi3 or Pi3X model architecture.")
 
     def load_model(self) -> None:
         """Load Pi3 model from local checkpoint or HF repository."""
@@ -178,16 +176,12 @@ class Pi3Adapter(BaseAdapter):
         checkpoint_path = Path(self.weights_path).expanduser()
         if checkpoint_path.is_file():
             state_dict = self._load_state_dict(checkpoint_path)
+
             model = self._build_pi3_model_from_state_dict(
                 state_dict=state_dict,
                 runtime_device=self.runtime_device,
             )
         else:
-            if self.weights_path and self._looks_like_local_path(self.weights_path):
-                raise FileNotFoundError(
-                    f"Pi3 checkpoint file not found: {checkpoint_path}"
-                )
-
             repo_id = self.weights_path or "yyfz233/Pi3X"
             try:
                 model = Pi3X.from_pretrained(repo_id)
@@ -258,4 +252,5 @@ class Pi3Adapter(BaseAdapter):
             rays=None,
             pose=pose,
             intrinsics=None,
+            input_rgb=image_tensor,
         )

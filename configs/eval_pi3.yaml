@@ -3,17 +3,17 @@ random_seed: 2024
 
 dataset:
   name: "vitra"
-  root_dir: "/data/massive_images_v1/"
+  root_dir: "/mnt/bn/embodied-yg2/wya/vla_datasets/VITRA-1M/third_train_pkl/third_v3_Third_pkl/temp_400473.pkl"
   sampling:
     mode: "random"
     count: 5000
   preprocess:
-    resize: [512, 512]
-    normalize: true
+    resize: [518, 518]
+    normalize: false
 
 model:
   name: "pi3"
-  weights: "./checkpoints/pi3_base.pth"
+  weights: "./checkpoints/pi3.safetensors"
   device: "cuda:0"
 
 output_targets:
