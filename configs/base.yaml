@@ -1,0 +1,28 @@
+# ================= Base Task Definition =================
+task_name: "base_eval_task"
+random_seed: 2024
+
+# ================= Data Loading =================
+dataset:
+  name: "vitra"        # dataset factory key, e.g. vitra / image
+  root_dir: "./data/images/"
+  sampling:
+    mode: "random"      # random / sequential
+    count: 100
+  preprocess:
+    resize: [512, 512]
+    normalize: true
+
+# ================= Model Selection =================
+model:
+  name: "vggt"          # vggt / pi3 / da3
+  weights: "./checkpoints/model.pth"
+  device: "cuda:0"
+
+# ================= Output Targets =================
+# Supported options:
+# ['depth_map', 'point_cloud_ply', 'camera_pose', 'ray_map', 'intrinsics']
+output_targets:
+  - "depth_map"
+
+save_dir: "./outputs/default_results/"

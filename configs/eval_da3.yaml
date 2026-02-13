@@ -1,0 +1,30 @@
+# ================= Task Definition =================
+task_name: "da3_massive_random_eval"
+random_seed: 2024
+
+# ================= Data Loading =================
+dataset:
+  name: "vitra"
+  root_dir: "/data/massive_images_v1/"
+  sampling:
+    mode: "random"      # random / sequential
+    count: 5000
+  preprocess:
+    resize: [512, 512]
+    normalize: true
+
+# ================= Model Selection =================
+model:
+  name: "da3"           # keys in factory: 'vggt', 'pi3', 'da3'
+  weights: "./checkpoints/da3_vit_large.pth"
+  device: "cuda:0"
+
+# ================= Output Control =================
+# Supported options:
+# ['depth_map', 'point_cloud_ply', 'camera_pose', 'ray_map', 'intrinsics']
+output_targets:
+  - "depth_map"
+  - "point_cloud_ply"
+  - "ray_map"
+
+save_dir: "./outputs/da3_results/"

@@ -1,0 +1,23 @@
+task_name: "pi3_massive_random_eval"
+random_seed: 2024
+
+dataset:
+  name: "vitra"
+  root_dir: "/data/massive_images_v1/"
+  sampling:
+    mode: "random"
+    count: 5000
+  preprocess:
+    resize: [512, 512]
+    normalize: true
+
+model:
+  name: "pi3"
+  weights: "./checkpoints/pi3_base.pth"
+  device: "cuda:0"
+
+output_targets:
+  - "point_cloud_ply"
+  - "camera_pose"
+
+save_dir: "./outputs/pi3_results/"
