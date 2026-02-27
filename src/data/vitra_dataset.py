@@ -1,4 +1,4 @@
-"""Vitra dataset implementation based on PKL clip files."""
+"""Vitra dataset implementation based on PKL clip files (full indexing)."""
 
 from __future__ import annotations
 
@@ -72,6 +72,9 @@ class VitraDataset(ImageDataset):
         }
     """
 
+    _INDEX_CACHE_VERSION = 4
+    _INDEX_CACHE_FILENAME = ".vitra_index_cache.pkl"
+
     def __init__(
         self,
         root_dir: str,
@@ -84,9 +87,10 @@ class VitraDataset(ImageDataset):
             root_dir: Directory (or single file path) that stores PKL files.
             preprocess_cfg: Preprocess settings from YAML.
             **kwargs: Extra options:
-                - recursive (bool, default: True)
                 - pkl_pattern (str, default: "*.pkl")
                 - strict (bool, default: False)
+                - show_progress (bool, default: True)
+                - recache_index (bool, default: False)
         """
         super().__init__(
             root_dir=root_dir,
@@ -94,10 +98,11 @@ class VitraDataset(ImageDataset):
             **kwargs,
         )
 
-        self.recursive = bool(self.extra_cfg.get("recursive", True))
         self.pkl_pattern = str(self.extra_cfg.get("pkl_pattern", "*.pkl"))
         self.strict = bool(self.extra_cfg.get("strict", False))
         self.show_progress = bool(self.extra_cfg.get("show_progress", True))
+        self.recache_index = bool(self.extra_cfg.get("recache_index", False))
+        self.index_cache_path = self._resolve_index_cache_path()
 
         self.resize_hw = self._parse_resize(self.preprocess_cfg.get("resize"))
         self.normalize = bool(self.preprocess_cfg.get("normalize", False))
@@ -106,6 +111,7 @@ class VitraDataset(ImageDataset):
         self._norm_mean = self._parse_norm_vector(mean, "mean")
         self._norm_std = self._parse_norm_vector(std, "std")
 
+        self._indexed_pkl_paths: list[Path] = []
         self._clip_entries: list[_ClipEntry] = []
         self._cumulative_counts: list[int] = []
         self._build_index()
@@ -144,8 +150,12 @@ class VitraDataset(ImageDataset):
 
         clip = self._load_clip(clip_entry.pkl_path, clip_entry.clip_index)
         frames = clip.get("clip_frames")
-        if not isinstance(frames, Sequence):
-            raise TypeError("Clip field 'clip_frames' must be a sequence.")
+        if (
+            not isinstance(frames, Sequence)
+            or isinstance(frames, (str, bytes))
+            or len(frames) == 0
+        ):
+            raise TypeError("Clip field 'clip_frames' must be a non-empty sequence.")
 
         frame = frames[frame_index]
         if not isinstance(frame, Mapping):
@@ -212,7 +222,7 @@ class VitraDataset(ImageDataset):
         return vector.view(3, 1, 1)
 
     def _discover_pkl_paths(self) -> list[Path]:
-        """Discover all PKL files under root path according to config."""
+        """Discover all PKL files under root path recursively."""
         if not self.root_dir.exists():
             raise FileNotFoundError(f"Dataset root not found: {self.root_dir}")
 
@@ -221,20 +231,236 @@ class VitraDataset(ImageDataset):
                 raise ValueError(
                     f"root_dir points to non-PKL file: {self.root_dir}"
                 )
-            return [self.root_dir]
+            return [self.root_dir.resolve()]
 
-        if self.recursive:
-            pkl_paths = sorted(self.root_dir.rglob(self.pkl_pattern))
-        else:
-            pkl_paths = sorted(self.root_dir.glob(self.pkl_pattern))
+        pkl_paths: list[Path] = []
+        pkl_path_iterator = tqdm(
+            self.root_dir.rglob(self.pkl_pattern),
+            desc="Discovering VITRA PKL",
+            unit="path",
+            disable=not self.show_progress,
+        )
+        for path in pkl_path_iterator:
+            if path.is_file() and path.suffix.lower() == ".pkl":
+                pkl_paths.append(path.resolve())
 
-        pkl_paths = [path for path in pkl_paths if path.is_file()]
+        pkl_paths.sort()
         if not pkl_paths:
             raise FileNotFoundError(
                 f"No PKL files found under {self.root_dir} with pattern '{self.pkl_pattern}'."
             )
 
         return pkl_paths
+
+    def _resolve_index_cache_path(self) -> Path:
+        """Resolve fixed cache file path under dataset root directory."""
+        if self.root_dir.is_dir():
+            return self.root_dir / self._INDEX_CACHE_FILENAME
+        return self.root_dir.parent / self._INDEX_CACHE_FILENAME
+
+    @staticmethod
+    def _serialize_pkl_paths(pkl_paths: Sequence[Path]) -> list[str]:
+        """Serialize discovered PKL paths for cache payload."""
+        return [str(path.resolve()) for path in pkl_paths]
+
+    @staticmethod
+    def _deserialize_pkl_paths(payload: Any) -> list[Path] | None:
+        """Deserialize PKL path list from cache payload."""
+        if not isinstance(payload, list):
+            return None
+
+        pkl_paths: list[Path] = []
+        for item in payload:
+            if not isinstance(item, str) or not item:
+                return None
+            pkl_paths.append(Path(item))
+        return pkl_paths
+
+    def _serialize_clip_entries(
+        self,
+    ) -> list[tuple[str, int, int, tuple[int, ...] | None]]:
+        """Serialize clip entries to primitive cache format."""
+        return [
+            (
+                str(entry.pkl_path.resolve()),
+                int(entry.clip_index),
+                int(entry.frame_count),
+                entry.frame_indices,
+            )
+            for entry in self._clip_entries
+        ]
+
+    @staticmethod
+    def _deserialize_clip_entries(payload: Any) -> list[_ClipEntry] | None:
+        """Deserialize clip entries from cache payload."""
+        if not isinstance(payload, list):
+            return None
+
+        clip_entries: list[_ClipEntry] = []
+        for item in payload:
+            if (
+                not isinstance(item, Sequence)
+                or isinstance(item, (str, bytes))
+                or len(item) != 4
+            ):
+                return None
+
+            pkl_path_raw, clip_index_raw, frame_count_raw, frame_indices_raw = item
+            try:
+                clip_index = int(clip_index_raw)
+                frame_count = int(frame_count_raw)
+                if frame_count <= 0:
+                    return None
+
+                frame_indices: tuple[int, ...] | None = None
+                if frame_indices_raw is not None:
+                    if (
+                        not isinstance(frame_indices_raw, Sequence)
+                        or isinstance(frame_indices_raw, (str, bytes))
+                    ):
+                        return None
+                    frame_indices = tuple(int(value) for value in frame_indices_raw)
+                    if len(frame_indices) != frame_count:
+                        return None
+            except (TypeError, ValueError):
+                return None
+
+            clip_entries.append(
+                _ClipEntry(
+                    pkl_path=Path(str(pkl_path_raw)),
+                    clip_index=clip_index,
+                    frame_count=frame_count,
+                    frame_indices=frame_indices,
+                )
+            )
+
+        return clip_entries
+
+    @staticmethod
+    def _deserialize_cumulative_counts(payload: Any) -> list[int] | None:
+        """Deserialize cumulative counts from cache payload."""
+        if not isinstance(payload, list):
+            return None
+
+        counts: list[int] = []
+        previous = 0
+        for value in payload:
+            try:
+                current = int(value)
+            except (TypeError, ValueError):
+                return None
+            if current <= previous:
+                return None
+            counts.append(current)
+            previous = current
+
+        return counts
+
+    def _try_load_index_cache(self) -> bool:
+        """Try loading persisted index cache."""
+        if not self.index_cache_path.is_file():
+            return False
+
+        try:
+            with self.index_cache_path.open("rb") as file:
+                payload = pickle.load(file)
+        except Exception as exc:  # pragma: no cover - defensive fallback
+            LOGGER.warning(
+                "Failed to load index cache at %s: %s. Rebuilding index.",
+                self.index_cache_path,
+                exc,
+            )
+            return False
+
+        if not isinstance(payload, Mapping):
+            LOGGER.warning(
+                "Index cache at %s has invalid format. Rebuilding index.",
+                self.index_cache_path,
+            )
+            return False
+
+        if payload.get("version") != self._INDEX_CACHE_VERSION:
+            LOGGER.info(
+                "Index cache version mismatch at %s. Rebuilding index.",
+                self.index_cache_path,
+            )
+            return False
+
+        if payload.get("root_dir") != str(self.root_dir.resolve()):
+            LOGGER.info(
+                "Index cache root_dir mismatch at %s. Rebuilding index.",
+                self.index_cache_path,
+            )
+            return False
+
+        if payload.get("pkl_pattern") != self.pkl_pattern:
+            LOGGER.info(
+                "Index cache pkl_pattern mismatch at %s. Rebuilding index.",
+                self.index_cache_path,
+            )
+            return False
+
+        pkl_paths = self._deserialize_pkl_paths(payload.get("pkl_paths"))
+        clip_entries = self._deserialize_clip_entries(payload.get("clip_entries"))
+        cumulative_counts = self._deserialize_cumulative_counts(
+            payload.get("cumulative_counts")
+        )
+        if pkl_paths is None or clip_entries is None or cumulative_counts is None:
+            LOGGER.warning(
+                "Index cache at %s contains invalid index payload. Rebuilding index.",
+                self.index_cache_path,
+            )
+            return False
+
+        expected_counts: list[int] = []
+        running_total = 0
+        for entry in clip_entries:
+            running_total += entry.frame_count
+            expected_counts.append(running_total)
+
+        if not clip_entries or cumulative_counts != expected_counts:
+            LOGGER.warning(
+                "Index cache at %s failed consistency checks. Rebuilding index.",
+                self.index_cache_path,
+            )
+            return False
+
+        self._indexed_pkl_paths = pkl_paths
+        self._clip_entries = clip_entries
+        self._cumulative_counts = cumulative_counts
+        LOGGER.info(
+            "Loaded VITRA full index cache from %s with %d frames and %d PKL files.",
+            self.index_cache_path,
+            len(self),
+            len(self._indexed_pkl_paths),
+        )
+        return True
+
+    def _save_index_cache(self, pkl_paths: Sequence[Path]) -> None:
+        """Persist current full index to cache file."""
+        try:
+            payload = {
+                "version": self._INDEX_CACHE_VERSION,
+                "root_dir": str(self.root_dir.resolve()),
+                "pkl_pattern": self.pkl_pattern,
+                "pkl_paths": self._serialize_pkl_paths(pkl_paths),
+                "clip_entries": self._serialize_clip_entries(),
+                "cumulative_counts": list(self._cumulative_counts),
+            }
+
+            self.index_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.index_cache_path.with_name(
+                f"{self.index_cache_path.name}.tmp"
+            )
+            with tmp_path.open("wb") as file:
+                pickle.dump(payload, file, protocol=pickle.HIGHEST_PROTOCOL)
+            tmp_path.replace(self.index_cache_path)
+        except Exception as exc:  # pragma: no cover - defensive fallback
+            LOGGER.warning(
+                "Failed to save index cache to %s: %s.",
+                self.index_cache_path,
+                exc,
+            )
 
     @staticmethod
     @lru_cache(maxsize=256)
@@ -322,7 +548,16 @@ class VitraDataset(ImageDataset):
 
     def _build_index(self) -> None:
         """Build clip-level frame index across all PKL files."""
+        self._load_pickle.cache_clear()
+        self._indexed_pkl_paths = []
+        self._clip_entries = []
+        self._cumulative_counts = []
+
+        if not self.recache_index and self._try_load_index_cache():
+            return
+
         pkl_paths = self._discover_pkl_paths()
+        self._indexed_pkl_paths = pkl_paths
 
         skipped_clips = 0
         skipped_frames = 0
@@ -348,7 +583,10 @@ class VitraDataset(ImageDataset):
                     continue
 
                 frames = clip.get("clip_frames")
-                if not isinstance(frames, Sequence):
+                if (
+                    not isinstance(frames, Sequence)
+                    or isinstance(frames, (str, bytes))
+                ):
                     skipped_clips += 1
                     continue
 
@@ -387,9 +625,7 @@ class VitraDataset(ImageDataset):
                 self._cumulative_counts.append(cumulative)
 
         if not self._clip_entries:
-            raise ValueError(
-                f"No valid frame data found under {self.root_dir}."
-            )
+            raise ValueError(f"No valid frame data found under {self.root_dir}.")
 
         LOGGER.info(
             "Indexed %d frames from %d clips across %d PKL files.",
@@ -403,16 +639,15 @@ class VitraDataset(ImageDataset):
                 " Total discovered clips: %d."
             )
             if self.strict:
-                raise ValueError(
-                    log_message
-                    % (skipped_clips, skipped_frames, total_clips)
-                )
+                raise ValueError(log_message % (skipped_clips, skipped_frames, total_clips))
             LOGGER.warning(
                 log_message,
                 skipped_clips,
                 skipped_frames,
                 total_clips,
             )
+
+        self._save_index_cache(pkl_paths)
 
     @staticmethod
     def _resolve_frame_index(clip_entry: _ClipEntry, local_index: int) -> int:

@@ -75,6 +75,7 @@
 │   │   ├── factory.py
 │   │   ├── dataset.py
 │   │   ├── vitra_dataset.py
+│   │   ├── vitra_dataset_s.py
 │   │   └── sampler.py
 │   ├── models/
 │   │   ├── base.py
@@ -141,6 +142,7 @@ random_seed: 2024
 dataset:
   name: "vitra"
   root_dir: "./data/images/"
+  recache_index: false
   sampling:
     mode: "random"
     count: 100
@@ -160,8 +162,9 @@ save_dir: "./outputs/default_results/"
 ```
 
 关键字段说明：
-- `dataset.name`: 数据源工厂 key，当前支持 `vitra`、`image`。
+- `dataset.name`: 数据源工厂 key，当前支持 `vitra`（默认精简版）、`vitra_s`、`vitra_full`、`image`。
 - `dataset.root_dir`: 数据根目录。
+- `dataset.recache_index`: 是否强制重建索引。`false` 时若缓存存在则直接读取，不存在则自动重建。
 - `dataset.sampling.mode`: `random` 或 `sequential`。
 - `dataset.sampling.count`: 采样样本数。
 - `dataset.preprocess`: 传给 dataset 的预处理参数。
@@ -191,7 +194,9 @@ save_dir: "./outputs/default_results/"
 文件：`src/data/factory.py`
 
 `DatasetFactory._REGISTRY` 当前注册：
-- `"vitra" -> VitraDataset`
+- `"vitra" -> VitraDatasetS`（默认）
+- `"vitra_s" -> VitraDatasetS`
+- `"vitra_full" -> VitraDataset`
 - `"image" -> ImageDataset`
 
 `DatasetFactory.create(dataset_cfg)` 行为：
@@ -199,21 +204,28 @@ save_dir: "./outputs/default_results/"
 - 抽取 `root_dir`、`preprocess`
 - 自动将其余字段作为 `extra_kwargs` 传入数据集构造函数
 
-### 6.3 默认 VitraDataset（已实现）
+### 6.3 默认 VitraDatasetS（已实现）
 
-文件：`src/data/vitra_dataset.py`
+文件：`src/data/vitra_dataset_s.py`
 
-`VitraDataset` 当前已实现为 PKL 帧数据集，核心行为：
-- 扫描 `root_dir` 下全部 `pkl`（支持递归）
-- 从 `clips -> clip_frames -> frame['image']` 提取 RGB 帧
-- 以“每一帧”为一个样本构建全局索引
-- 索引阶段支持 `tqdm` 进度可视化（可用 `show_progress` 开关）
+`VitraDatasetS` 当前已实现为 PKL 级数据集，核心行为：
+- 递归扫描 `root_dir` 下全部 `pkl`（包含子目录）
+- 最多读取 10000 个 `pkl`（超出后停止继续扫描）
+- 每个 `pkl` 仅暴露 1 个样本：固定读取 `clip_index=0` 且 `frame_index=0`
+- 索引缓存固定写入 `root_dir/.vitra_index_cache_s.pkl`，缓存内容为发现到的 `pkl paths`
+- 仅使用 `recache_index` 控制缓存策略：`true` 强制重建；`false` 优先读缓存，若不存在则自动重建
+- 扫描阶段支持 `tqdm` 进度可视化（可用 `show_progress` 开关）
 - 返回统一契约：
   - `image_tensor: torch.Tensor[C,H,W]`
   - `meta_info: {name, shape, pkl_path, clip_index, frame_index, ...}`
 - 支持基础预处理：`resize`、`normalize`
 
-说明：`ImageDataset` 仍是抽象占位基类，`vitra` 数据源应优先使用 `VitraDataset`。
+`VitraDataset`（文件：`src/data/vitra_dataset.py`）保留完整版行为：
+- 对所有有效帧建立全局索引并缓存完整 meta 信息
+- 缓存文件为 `root_dir/.vitra_index_cache.pkl`
+- 适合需要 frame 级遍历的任务
+
+说明：`ImageDataset` 仍是抽象占位基类，默认推荐使用 `dataset.name: "vitra"`（即 `VitraDatasetS`）。
 
 ### 6.4 采样策略
 
@@ -223,6 +235,9 @@ save_dir: "./outputs/default_results/"
 - `sequential`: 返回前 `count` 个样本
 - `random`: 依据 `seed` 无放回采样
 - 自动截断 `count` 到 `dataset_size`
+
+当 `dataset.name` 为 `vitra`/`vitra_s` 时，`dataset_size` 表示 PKL 文件数，因此 `count` 表示抽样多少个 PKL 文件。  
+当 `dataset.name: "vitra_full"` 时，`dataset_size` 表示有效帧总数。
 
 ### 6.5 SampledDatasetLoader 适配
 
@@ -299,7 +314,7 @@ save_dir: "./outputs/default_results/"
 - 输入规整：`[C,H,W] / [B,C,H,W] / [B,N,C,H,W]`
 - 输出映射：
   - `points` 或 `local_points` -> `points_3d`
-  - `local_points[...,2]` -> `depth`
+  - `local_points[...,2]`得到`depth`，失败时`points + camera_poses` 反算 `depth`
   - `conf` -> `confidence`
   - `camera_poses` -> `pose`
 
@@ -405,7 +420,8 @@ save_dir/
 
 这意味着：
 - 若配置 `dataset.name: "image"`，运行会在 `build_dataloader()` 阶段抛出明确错误。
-- 若配置 `dataset.name: "vitra"`，可直接使用已实现的 PKL 帧加载逻辑。
+- 若配置 `dataset.name: "vitra"`，可直接使用已实现的 PKL 精简加载逻辑（每个 PKL 首帧）。
+- 若配置 `dataset.name: "vitra_full"`，可使用完整的 frame 级索引与加载逻辑。
 
 ## 12. 如何运行
 
@@ -515,7 +531,8 @@ python3 main.py --config configs/eval_da3.yaml
 原因：使用了 `dataset.name: "image"`，而 `ImageDataset` 仍是占位实现。
 
 处理：
-- 优先改用 `dataset.name: "vitra"`（已支持 PKL 帧加载）；或
+- 优先改用 `dataset.name: "vitra"`（已支持 PKL 精简加载）；或
+- 若需要 frame 级全量索引，改用 `dataset.name: "vitra_full"`；或
 - 实现 `src/data/dataset.py` 的 `__len__` / `__getitem__`。
 
 ### 15.2 报错：Unsupported targets for model
@@ -588,6 +605,7 @@ python3 main.py --config configs/eval_da3.yaml
   - `src/data/base.py`
   - `src/data/factory.py`
   - `src/data/dataset.py`
+  - `src/data/vitra_dataset_s.py`
   - `src/data/vitra_dataset.py`
   - `src/data/sampler.py`
 - 模型

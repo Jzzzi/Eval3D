@@ -39,6 +39,7 @@ class Pi3Adapter(BaseAdapter):
 
     name = "pi3"
     supported_targets = (
+        "depth_map",
         "point_cloud_ply",
         "camera_pose",
     )
@@ -140,6 +141,35 @@ class Pi3Adapter(BaseAdapter):
         return batch_index, view_index
 
     @staticmethod
+    def _depth_from_points_and_pose(
+        points_3d: torch.Tensor | None,
+        pose: torch.Tensor | None,
+    ) -> torch.Tensor | None:
+        """Derive depth map from world-space points and camera pose.
+
+        Pi3 camera poses are camera-to-world transforms. Depth is recovered by
+        transforming world points into camera coordinates and taking z.
+        """
+        if points_3d is None or pose is None:
+            return None
+        if points_3d.ndim != 3 or points_3d.shape[-1] != 3:
+            return None
+        if tuple(pose.shape) != (4, 4):
+            return None
+
+        points = points_3d.to(dtype=torch.float32)
+        pose_c2w = pose.to(dtype=torch.float32)
+        try:
+            world_to_camera = torch.linalg.inv(pose_c2w)
+        except RuntimeError:
+            return None
+
+        ones = torch.ones_like(points[..., :1])
+        points_h = torch.cat((points, ones), dim=-1)
+        points_cam = torch.einsum("ij,hwj->hwi", world_to_camera, points_h)[..., :3]
+        return points_cam[..., 2]
+
+    @staticmethod
     def _build_pi3_model_from_state_dict(
         state_dict: dict[str, torch.Tensor],
         runtime_device: torch.device,
@@ -223,15 +253,13 @@ class Pi3Adapter(BaseAdapter):
         conf = outputs.get("conf")
         poses = outputs.get("camera_poses")
 
+        world_points_3d: torch.Tensor | None = None
         points_3d: torch.Tensor | None = None
         if points is not None:
-            points_3d = points[batch_index, view_index]
+            world_points_3d = points[batch_index, view_index]
+            points_3d = world_points_3d
         elif local_points is not None:
             points_3d = local_points[batch_index, view_index]
-
-        depth_map: torch.Tensor | None = None
-        if local_points is not None:
-            depth_map = local_points[batch_index, view_index, ..., 2]
 
         confidence: torch.Tensor | None = None
         if conf is not None:
@@ -242,6 +270,14 @@ class Pi3Adapter(BaseAdapter):
         pose: torch.Tensor | None = None
         if poses is not None:
             pose = poses[batch_index, view_index]
+
+        depth_map = local_points[batch_index, view_index, ..., 2]
+        if depth_map is None and world_points_3d is not None:
+            depth_map = self._depth_from_points_and_pose(
+                points_3d=world_points_3d,
+                pose=pose,
+            )
+
 
         return ModelOutputContainer(
             image_name=image_name,

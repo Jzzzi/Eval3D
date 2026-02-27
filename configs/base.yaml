@@ -4,8 +4,9 @@ random_seed: 2024
 
 # ================= Data Loading =================
 dataset:
-  name: "vitra"        # dataset factory key, e.g. vitra / image
+  name: "vitra"        # dataset factory key, e.g. vitra(vitra_s default) / vitra_full / image
   root_dir: "./data/images/"
+  recache_index: false      # true: force rebuild index; false: use cache if exists, else auto rebuild
   sampling:
     mode: "random"      # random / sequential
     count: 100

@@ -8,13 +8,16 @@ from typing import Any
 from src.data.base import BaseDataset
 from src.data.dataset import ImageDataset
 from src.data.vitra_dataset import VitraDataset
+from src.data.vitra_dataset_s import VitraDatasetS
 
 
 class DatasetFactory:
     """Factory class that maps dataset names to dataset classes."""
 
     _REGISTRY: dict[str, type[BaseDataset]] = {
-        "vitra": VitraDataset,
+        "vitra": VitraDatasetS,
+        "vitra_s": VitraDatasetS,
+        "vitra_full": VitraDataset,
         "image": ImageDataset,
     }
 
@@ -51,4 +54,3 @@ class DatasetFactory:
             preprocess_cfg=preprocess_cfg,
             **extra_kwargs,
         )
-
