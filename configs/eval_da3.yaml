@@ -11,7 +11,7 @@ dataset:
     count: 100
   preprocess:
     resize: [518, 518]
-    normalize: true
+    normalize: false
 
 # ================= Model Selection =================
 model:
