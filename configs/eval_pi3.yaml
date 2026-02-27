@@ -7,8 +7,8 @@ dataset:
   root_dir: "/mnt/bn/embodied-yg2/wya/vla_datasets/VITRA-1M/third_train_pkl/"
   recache_index: false
   sampling:
-    mode: "random"
-    count: 5000
+    mode: "sequential"
+    count: 100
   preprocess:
     resize: [518, 518]
     normalize: false
@@ -20,7 +20,7 @@ model:
 
 output_targets:
   - "point_cloud_ply"
-  - "camera_pose"
+  # - "camera_pose"
   - "depth_map"
 
 save_dir: "./outputs/pi3_results/"

@@ -5,18 +5,18 @@ random_seed: 2024
 # ================= Data Loading =================
 dataset:
   name: "vitra"
-  root_dir: "/data/massive_images_v1/"
+  root_dir: "/mnt/bn/embodied-yg2/wya/vla_datasets/VITRA-1M/third_train_pkl/"
   sampling:
-    mode: "random"      # random / sequential
-    count: 5000
+    mode: "sequential"      # random / sequential
+    count: 100
   preprocess:
-    resize: [512, 512]
+    resize: [518, 518]
     normalize: true
 
 # ================= Model Selection =================
 model:
   name: "da3"           # keys in factory: 'vggt', 'pi3', 'da3'
-  weights: "./checkpoints/da3_vit_large.pth"
+  weights: "/mnt/bn/embodied-yg2/liujinkun/checkpoints/DA3METRIC-LARGE"
   device: "cuda:0"
 
 # ================= Output Control =================
@@ -25,6 +25,6 @@ model:
 output_targets:
   - "depth_map"
   - "point_cloud_ply"
-  - "ray_map"
+  # - "ray_map"
 
 save_dir: "./outputs/da3_results/"

@@ -368,7 +368,10 @@ class DA3Adapter(BaseAdapter):
 
         with torch.no_grad():
             with autocast_ctx:
-                output = self.model(model_input)
+                output = self.model(
+                    model_input,
+                    export_feat_layers=[],
+                )
 
         batch_size, view_size = int(model_input.shape[0]), int(model_input.shape[1])
         batch_index, view_index = self._resolve_indices(meta_info, batch_size, view_size)
